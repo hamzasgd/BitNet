@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 
-import requests
+"""Quick check of a running server: python api_test.py [server URL]"""
+
 import json
-import time
+import os
 import sys
+import time
+
+import requests
 
 # Base URL for the API
-BASE_URL = "http://127.0.0.1:8080"
+BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080"
+API_KEY = os.environ.get("BITNET_API_KEY")
+HEADERS = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
 
 def test_completion_api():
     """Test basic completion API"""
@@ -19,8 +25,6 @@ def test_completion_api():
         "prompt": "What is artificial intelligence?",
         "temperature": 0.7,
         "n_predict": 100,
-        "threads": 4,
-        "ctx_size": 2048,
         "top_k": 40,
         "top_p": 0.95,
         "repeat_penalty": 1.1,
@@ -32,7 +36,7 @@ def test_completion_api():
     
     start_time = time.time()
     try:
-        response = requests.post(url, json=payload, timeout=90)
+        response = requests.post(url, json=payload, headers=HEADERS, timeout=90)
         end_time = time.time()
         
         print(f"Response received in {end_time - start_time:.2f} seconds")
@@ -42,7 +46,7 @@ def test_completion_api():
             result = response.json()
             print("\nResponse content:")
             print(f"{result.get('content', 'No content')}")
-            return True
+            return bool(result.get("content"))
         else:
             print(f"Error response: {response.text}")
             return False
@@ -78,7 +82,7 @@ def test_chat_api():
     
     start_time = time.time()
     try:
-        response = requests.post(url, json=payload, timeout=90)
+        response = requests.post(url, json=payload, headers=HEADERS, timeout=90)
         end_time = time.time()
         
         print(f"Response received in {end_time - start_time:.2f} seconds")
@@ -89,7 +93,7 @@ def test_chat_api():
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "No content")
             print("\nResponse content:")
             print(f"{content}")
-            return True
+            return bool(content)
         else:
             print(f"Error response: {response.text}")
             return False
@@ -121,12 +125,13 @@ def test_streaming_chat():
     print(f"Sending streaming request to {url}")
     
     try:
-        response = requests.post(url, json=payload, stream=True, timeout=90)
+        response = requests.post(url, json=payload, headers=HEADERS, stream=True, timeout=90)
         
         print(f"Status code: {response.status_code}")
         
         if response.status_code == 200:
             print("\nStreaming response:")
+            received = ""
             for line in response.iter_lines():
                 if line:
                     line = line.decode('utf-8')
@@ -136,14 +141,38 @@ def test_streaming_chat():
                             break
                         
                         data = json.loads(line[6:])
-                        content = data.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                        choices = data.get("choices") or [{}]
+                        content = choices[0].get("delta", {}).get("content", "")
                         if content:
+                            received += content
                             print(content, end="", flush=True)
             print()  # Add final newline
-            return True
+            return bool(received)
         else:
             print(f"Error response: {response.text}")
             return False
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        return False
+
+def test_messages_api():
+    """Test the Anthropic-compatible Messages API"""
+    print("\n=== Testing Messages API ===")
+
+    payload = {
+        "model": "bitnet",
+        "max_tokens": 100,
+        "messages": [{"role": "user", "content": "What is artificial intelligence?"}]
+    }
+    try:
+        response = requests.post(f"{BASE_URL}/v1/messages", json=payload, headers=HEADERS, timeout=90)
+        print(f"Status code: {response.status_code}")
+        if response.status_code != 200:
+            print(f"Error response: {response.text}")
+            return False
+        text = "".join(block.get("text", "") for block in response.json()["content"])
+        print(f"\nResponse content:\n{text}")
+        return bool(text)
     except Exception as e:
         print(f"Error: {str(e)}")
         return False
@@ -153,7 +182,7 @@ def main():
     
     # Test server availability
     try:
-        response = requests.get(f"{BASE_URL}/", timeout=5)
+        response = requests.get(f"{BASE_URL}/", headers=HEADERS, timeout=5)
         if response.status_code != 200:
             print(f"Server not available at {BASE_URL}. Status code: {response.status_code}")
             return False
@@ -165,7 +194,7 @@ def main():
     
     # Run tests
     tests_passed = 0
-    total_tests = 3
+    total_tests = 4
     
     if test_completion_api():
         tests_passed += 1
@@ -176,6 +205,9 @@ def main():
     if test_streaming_chat():
         tests_passed += 1
     
+    if test_messages_api():
+        tests_passed += 1
+    
     # Print summary
     print(f"\n=== Test Summary ===")
     print(f"Tests passed: {tests_passed}/{total_tests}")
@@ -184,4 +216,4 @@ def main():
 
 if __name__ == "__main__":
     success = main()
-    sys.exit(0 if success else 1) 
+    sys.exit(0 if success else 1)

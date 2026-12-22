@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.env
+
+# Built BitNet files and models, if this lives inside a BitNet checkout
+build/
+models/
+logs/
+*.gguf

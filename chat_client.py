@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 
-import requests
-import json
-import sys
-import time
 import argparse
+import os
+import time
+
+import requests
 
 # Default server URL
-DEFAULT_URL = "http://127.0.0.1:8081"
+DEFAULT_URL = "http://127.0.0.1:8080"
 
 class BitNetChatClient:
-    def __init__(self, server_url=DEFAULT_URL):
+    def __init__(self, server_url=DEFAULT_URL, model="bitnet"):
         self.server_url = server_url
+        self.model = model
+        api_key = os.environ.get("BITNET_API_KEY")
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.conversation_id = None
         self.messages = []
     
@@ -20,6 +23,7 @@ class BitNetChatClient:
         try:
             response = requests.post(
                 f"{self.server_url}/v1/conversations",
+                headers=self.headers,
                 timeout=5
             )
             if response.status_code == 200:
@@ -35,24 +39,25 @@ class BitNetChatClient:
             print(f"Error: {str(e)}")
             return False
     
-    def send_message(self, message, max_tokens=100):
+    def send_message(self, message, max_tokens=None):
         """Send a message to the conversation"""
         if not self.conversation_id:
             if not self.create_conversation():
                 return False
         
         payload = {
-            "model": "bitnet",
-            "messages": [{"role": "user", "content": message}],
-            "temperature": 0.7,
-            "max_tokens": max_tokens
+            "model": self.model,
+            "messages": [{"role": "user", "content": message}]
         }
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
         
         try:
             response = requests.post(
                 f"{self.server_url}/v1/conversations/{self.conversation_id}/chat",
                 json=payload,
-                timeout=30
+                headers=self.headers,
+                timeout=600
             )
             
             if response.status_code == 200:
@@ -80,6 +85,7 @@ class BitNetChatClient:
         try:
             response = requests.get(
                 f"{self.server_url}/v1/conversations/{self.conversation_id}",
+                headers=self.headers,
                 timeout=5
             )
             if response.status_code == 200:
@@ -130,7 +136,7 @@ def interactive_chat(client):
             elif not user_input:
                 continue
             
-            print("BitNet: ", end="", flush=True)
+            print(f"{client.model}: ", end="", flush=True)
             start_time = time.time()
             
             response = client.send_message(user_input)
@@ -151,7 +157,9 @@ def interactive_chat(client):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="BitNet Chat Client")
     parser.add_argument("--url", type=str, default=DEFAULT_URL, help="BitNet server URL")
+    parser.add_argument("--model", type=str, default="bitnet",
+                        help="Model to chat with, e.g. anthropic/claude-opus-5-6 (default: the local model)")
     args = parser.parse_args()
     
-    client = BitNetChatClient(server_url=args.url)
+    client = BitNetChatClient(server_url=args.url, model=args.model)
     interactive_chat(client) 
