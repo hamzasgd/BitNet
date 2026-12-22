@@ -1,61 +1,88 @@
 # BitNet API Server
 
-An API server for [Microsoft's BitNet](https://github.com/microsoft/BitNet) 1-bit LLMs. It speaks both the OpenAI and the Anthropic API format, keeps conversations, and can also send requests to hosted providers such as Anthropic and OpenAI.
+Run [Microsoft's BitNet](https://github.com/microsoft/BitNet) 1-bit LLMs on your own computer behind an API that works with both OpenAI and Anthropic clients. It keeps conversations, and it can also pass requests on to hosted providers such as Anthropic and OpenAI.
 
 ## Features
 
 - OpenAI-compatible chat (`/v1/chat/completions`) and embeddings (`/v1/embeddings`)
 - Anthropic-compatible messages (`/v1/messages`)
-- Streaming everywhere
-- Conversation management
+- Streaming for chat, messages and text completion
+- Conversations that remember earlier messages
+- A chat client for the terminal
 - One API for local BitNet and hosted models: Anthropic, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, Gemini, Together, xAI and Ollama
 
-The model is loaded once and stays in memory. The server runs BitNet's own `llama-server`, so each model's built-in chat template is used.
+The server runs BitNet's own `llama-server`. The model is loaded once and stays in memory.
 
 ## Requirements
 
 - Python 3.10+
-- A built copy of [Microsoft BitNet](https://github.com/microsoft/BitNet) and a model, unless you only use hosted providers
+- For the local model: `git`, CMake and Clang. On a Mac, run `xcode-select --install` and `brew install cmake`.
+
+You can skip step 2 below if you only want to use hosted providers.
 
 ## Installation
 
-1. Get Microsoft BitNet and a model. You need `git`, CMake and Clang (on a Mac: `xcode-select --install` and `brew install cmake`).
+### 1. Get this server
+
+```bash
+git clone https://github.com/hamzasgd/BitNet.git bitnet-api
+cd bitnet-api
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cd ..
+```
+
+### 2. Get Microsoft BitNet and a model
+
+This puts it in a `BitNet` folder next to `bitnet-api`. The model is a 1.2 GB download.
 
 ```bash
 git clone https://github.com/microsoft/BitNet.git
 cd BitNet
 git checkout 404980e
-git submodule update --init --recursive
+git submodule update --init --depth 1
 
 curl -L --create-dirs -o models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf \
   https://huggingface.co/microsoft/BitNet-b1.58-2B-4T-gguf/resolve/main/ggml-model-i2_s.gguf
 ```
 
-Then build it. On a Mac with Apple Silicon this takes under a minute:
+Then build it. On a Mac with Apple Silicon this takes about a minute:
 
 ```bash
 python3 utils/codegen_tl1.py --model bitnet_b1_58-3B --BM 160,320,320 --BK 64,128,64 --bm 32,64,32
 cmake -B build -DBITNET_ARM_TL1=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build --config Release --target llama-server -j 8
+cd ..
 ```
 
 On other machines, use Microsoft's `setup_env.py` as their README describes. We have only tested Apple Silicon.
 
 **Why `404980e`?** It is the newest version we found that gives correct answers on Apple Silicon. Microsoft's versions from March 2026 (`01eb415`) and July 2026 (`0b341e5`) print only `!!!!` or `@@@@` there ([microsoft/BitNet#585](https://github.com/microsoft/BitNet/issues/585), [microsoft/BitNet#641](https://github.com/microsoft/BitNet/issues/641)). This server is written to work with newer versions too, so you can switch once those are fixed.
 
-2. Install this server's requirements, from this repository's folder:
-
-```bash
-pip install -r requirements.txt
-```
-
 ## Usage
 
 ```bash
-python bitnet_api_server.py --bitnet-dir /path/to/BitNet -m /path/to/BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf
+cd bitnet-api
+source .venv/bin/activate
+python bitnet_api_server.py --bitnet-dir ../BitNet -m ../BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf
 ```
 
-The server is then at http://127.0.0.1:8080, with interactive docs at `/docs`.
+The server is then at http://127.0.0.1:8080, with interactive docs at `/docs`. Try it from a second terminal:
+
+```bash
+curl http://127.0.0.1:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"messages": [{"role": "user", "content": "What is the capital of France?"}]}'
+```
+
+Or chat with it (run this in `bitnet-api`, with the virtual environment active):
+
+```bash
+python chat_client.py
+```
+
+### Options
 
 | Option | Description | Default |
 |--------|-------------|---------|
@@ -78,7 +105,7 @@ Set the `BITNET_API_KEY` environment variable to require that key on every reque
 |----------|-------------|
 | `POST /v1/chat/completions` | OpenAI-compatible chat |
 | `POST /v1/messages` | Anthropic-compatible messages |
-| `POST /v1/embeddings` | Embeddings (needs an embedding model) |
+| `POST /v1/embeddings` | Embeddings. The local model must be an embedding model, which needs a newer BitNet version and an x86 CPU |
 | `POST /completion` | Raw text completion on the local model |
 | `GET /v1/models` | The local model |
 | `POST /v1/conversations` | Create a conversation |
@@ -151,7 +178,8 @@ For any other OpenAI-compatible service (vLLM, LM Studio, ...), set `OPENAI_BASE
 
 Notes on `anthropic/` models:
 
-- `/v1/messages` supports every Anthropic feature. (On the local model it supports text and streaming, but not tools.) `/v1/chat/completions` translates text, images, streaming, `stop` and `reasoning_effort`. It refuses `tools` and `response_format` instead of ignoring them.
+- `/v1/messages` passes your request on unchanged, so tools and other Anthropic features work. On the local model it supports text and streaming only.
+- `/v1/chat/completions` translates text, images, streaming, `stop` and `reasoning_effort`. It refuses `tools` and `response_format` instead of ignoring them.
 - `temperature`, `top_p` and `top_k` are left out on `/v1/chat/completions`, because current Claude models reject them.
 - Thinking counts towards `max_tokens`, so a very low limit can give an empty answer.
 
@@ -168,33 +196,11 @@ The tests use a stand-in for BitNet and the providers, so they need no model or 
 
 ## License
 
-MIT License
-
-```
-Copyright (c) 2024 BitNet API Server Contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+MIT. See [LICENSE](LICENSE).
 
 ## Acknowledgements
 
-This project serves as an API wrapper for [Microsoft's BitNet framework](https://github.com/microsoft/BitNet). All credit for the underlying BitNet implementation goes to Microsoft and the BitNet contributors.
+All credit for the underlying BitNet implementation goes to Microsoft and the BitNet contributors.
 
 ## Related Projects
 
@@ -203,4 +209,4 @@ This project serves as an API wrapper for [Microsoft's BitNet framework](https:/
 
 ## Disclaimer
 
-This is not an official Microsoft product. This project is a community contribution to make BitNet more accessible through a standard API interface. 
+This is not an official Microsoft product. This project is a community contribution to make BitNet more accessible through a standard API interface.
