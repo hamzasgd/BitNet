@@ -6,7 +6,7 @@ This guide explains how to use the BitNet API with conversation history features
 
 ```bash
 # Start the server with a model file
-python3 bitnet_fast.py -m models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf --port 8081
+python3 bitnet_api_server.py --bitnet-dir /path/to/BitNet -m /path/to/BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf
 ```
 
 ## Using the Interactive Chat Client
@@ -18,7 +18,10 @@ The simplest way to interact with BitNet is through our interactive chat client:
 python3 chat_client.py
 
 # To specify a different server URL
-python3 chat_client.py --url http://127.0.0.1:8081
+python3 chat_client.py --url http://127.0.0.1:8080
+
+# To chat with a hosted model (see "Hosted providers" in the README)
+python3 chat_client.py --model anthropic/claude-opus-5-6
 ```
 
 ### Chat Client Commands:
@@ -33,20 +36,20 @@ python3 chat_client.py --url http://127.0.0.1:8081
 
 ```bash
 # Create a new conversation
-curl -X POST http://127.0.0.1:8081/v1/conversations
+curl -X POST http://127.0.0.1:8080/v1/conversations
 
 # Response:
-# {"conversation_id":"conv_1234567890_0"}
+# {"conversation_id":"conv_3f2a..."}
 ```
 
 ### Chat Within a Conversation
 
 ```bash
 # Store the conversation ID in a variable
-CONV_ID=$(curl -s -X POST http://127.0.0.1:8081/v1/conversations | jq -r .conversation_id)
+CONV_ID=$(curl -s -X POST http://127.0.0.1:8080/v1/conversations | jq -r .conversation_id)
 
 # Send a message
-curl -X POST http://127.0.0.1:8081/v1/conversations/$CONV_ID/chat \
+curl -X POST http://127.0.0.1:8080/v1/conversations/$CONV_ID/chat \
   -H "Content-Type: application/json" \
   -d '{
     "model": "bitnet",
@@ -56,7 +59,7 @@ curl -X POST http://127.0.0.1:8081/v1/conversations/$CONV_ID/chat \
   }'
 
 # Send a follow-up message that references the previous one
-curl -X POST http://127.0.0.1:8081/v1/conversations/$CONV_ID/chat \
+curl -X POST http://127.0.0.1:8080/v1/conversations/$CONV_ID/chat \
   -H "Content-Type: application/json" \
   -d '{
     "model": "bitnet",
@@ -66,11 +69,13 @@ curl -X POST http://127.0.0.1:8081/v1/conversations/$CONV_ID/chat \
   }'
 ```
 
+A system message is used if you send it with the first message. Add `"stream": true` to stream the answer. Conversations are kept in memory, so they are gone when the server stops.
+
 ### View Conversation History
 
 ```bash
 # Get conversation history
-curl -X GET http://127.0.0.1:8081/v1/conversations/$CONV_ID
+curl -X GET http://127.0.0.1:8080/v1/conversations/$CONV_ID
 ```
 
 ## Using the API in Python
@@ -79,12 +84,12 @@ curl -X GET http://127.0.0.1:8081/v1/conversations/$CONV_ID
 import requests
 
 # Create a conversation
-response = requests.post("http://127.0.0.1:8081/v1/conversations")
+response = requests.post("http://127.0.0.1:8080/v1/conversations")
 conv_id = response.json()["conversation_id"]
 
 # Send a message
 response = requests.post(
-    f"http://127.0.0.1:8081/v1/conversations/{conv_id}/chat",
+    f"http://127.0.0.1:8080/v1/conversations/{conv_id}/chat",
     json={
         "model": "bitnet",
         "messages": [{"role": "user", "content": "Hello!"}],
@@ -99,7 +104,7 @@ print(f"BitNet says: {answer}")
 
 # Send a follow-up message referring to history
 response = requests.post(
-    f"http://127.0.0.1:8081/v1/conversations/{conv_id}/chat",
+    f"http://127.0.0.1:8080/v1/conversations/{conv_id}/chat",
     json={
         "model": "bitnet",
         "messages": [{"role": "user", "content": "What did I just say?"}],
@@ -125,7 +130,7 @@ response = requests.post(
 
 ```bash
 # One-off completion without saving to conversation history
-curl -X POST http://127.0.0.1:8081/completion \
+curl -X POST http://127.0.0.1:8080/completion \
   -H "Content-Type: application/json" \
   -d '{
     "prompt": "What is artificial intelligence?",
@@ -138,7 +143,7 @@ curl -X POST http://127.0.0.1:8081/completion \
 
 ```bash
 # OpenAI-compatible endpoint (without conversation persistence)
-curl -X POST http://127.0.0.1:8081/v1/chat/completions \
+curl -X POST http://127.0.0.1:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "bitnet",
@@ -151,18 +156,45 @@ curl -X POST http://127.0.0.1:8081/v1/chat/completions \
   }'
 ```
 
+### Anthropic-Compatible Endpoint (No History)
+
+```bash
+curl -X POST http://127.0.0.1:8080/v1/messages \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "bitnet",
+    "max_tokens": 150,
+    "system": "You are a helpful AI assistant.",
+    "messages": [{"role": "user", "content": "What is artificial intelligence?"}]
+  }'
+```
+
+### Embeddings
+
+Start the server with an embedding model and `--embeddings`. Microsoft's [BitNet-embedding](https://huggingface.co/microsoft/BitNet-embedding-0.6B) models need Microsoft's latest BitNet version and an x86 CPU.
+
+```bash
+curl -X POST http://127.0.0.1:8080/v1/embeddings \
+  -H "Content-Type: application/json" \
+  -d '{"model": "bitnet", "input": "What is artificial intelligence?"}'
+```
+
 ## Common Parameters
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `temperature` | Controls randomness (0-1) | 0.7 |
-| `max_tokens` / `n_predict` | Max tokens to generate | 100 |
-| `top_p` | Nucleus sampling probability | 0.95 |
-| `top_k` | Top-k sampling | 40 |
-| `threads` | CPU threads to use | 4 |
+| `temperature` | Controls randomness (0-1) | model default |
+| `max_tokens` / `n_predict` | Max tokens to generate | 512 (`--n-predict`) |
+| `top_p` | Nucleus sampling probability | model default |
+| `top_k` | Top-k sampling | model default |
+| `stream` | Send the answer as it is generated | false |
+
+CPU threads and context size are set when the server starts (`--threads`, `--ctx-size`), not per request.
 
 ## Troubleshooting
 
-If you encounter 422 errors, check your JSON formatting and make sure all required fields are present.
-
-This setup allows you to have ongoing conversations with BitNet where it remembers the context of previous exchanges. 
+- **415 error:** send the header `Content-Type: application/json`.
+- **422 error:** check your JSON formatting and make sure all required fields are present.
+- **The answer ignores part of a long prompt or conversation:** it didn't fit in the context, so BitNet cut some of it out. Start a new conversation or raise `--ctx-size`.
+- **The answer is only `!!!!` or `@@@@`:** your BitNet version is broken on ARM CPUs, including Apple Silicon. Use the version in the README.
+- **"llama-server not found":** build Microsoft BitNet first, or point `--bitnet-dir` at its folder.
